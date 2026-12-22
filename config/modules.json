@@ -1,0 +1,41 @@
+{
+  "ignore_patterns": [
+    "**/*.md",
+    "docs/**",
+    ".github/**",
+    "AGENTS.md",
+    ".gitignore",
+    "LICENSE"
+  ],
+  "modules": [
+    {
+      "name": "bcs-cluster-manager",
+      "image_name": "bcs-cluster-manager",
+      "make_target": "cluster-manager",
+      "artifact_dir": "bcs-services/bcs-cluster-manager",
+      "go_mod": "bcs-services/bcs-cluster-manager/go.mod",
+      "needs_tongsuo": true,
+      "needs_node": false,
+      "paths": [
+        "bcs-services/bcs-cluster-manager/**",
+        "install/conf/bcs-services/bcs-cluster-manager/**",
+        "bcs-services/pkg/**",
+        "bcs-common/**"
+      ]
+    },
+    {
+      "name": "bcs-ui",
+      "image_name": "bcs-ui",
+      "make_target": "ui",
+      "artifact_dir": "bcs-ui",
+      "go_mod": "bcs-ui/go.mod",
+      "needs_tongsuo": false,
+      "needs_node": true,
+      "paths": [
+        "bcs-ui/**",
+        "install/conf/bcs-ui/**",
+        "bcs-common/**"
+      ]
+    }
+  ]
+}

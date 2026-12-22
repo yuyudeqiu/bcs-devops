@@ -1,0 +1,280 @@
+name: BCS Zero-Intrusion Build
+
+on:
+  repository_dispatch:
+    types: [bk-bcs-push]
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Target branch in yuyudeqiu/bk-bcs (e.g. feat/zenlayer-cloud-account)"
+        required: true
+        type: string
+      diff_mode:
+        description: "How to detect changed modules"
+        required: false
+        default: full_branch
+        type: choice
+        options:
+          - full_branch
+          - head_commit
+      modules:
+        description: "Optional comma-separated modules to force build (e.g. bcs-cluster-manager,bcs-ui)"
+        required: false
+        default: ""
+        type: string
+      push_image:
+        description: "Push image to ACR (disable for compile-only dry run)"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: bcs-build-${{ github.event.client_payload.branch || inputs.branch }}
+  cancel-in-progress: true
+
+env:
+  TARGET_REPO: ${{ vars.TARGET_REPO || 'yuyudeqiu/bk-bcs' }}
+  BASE_BRANCH: ${{ vars.BASE_BRANCH || 'master' }}
+  ZERO_SHA: "0000000000000000000000000000000000000000"
+
+jobs:
+  detect:
+    name: Detect changed modules
+    runs-on: ubuntu-latest
+    outputs:
+      has_changes: ${{ steps.match.outputs.has_changes }}
+      matrix: ${{ steps.match.outputs.matrix }}
+      branch: ${{ steps.ctx.outputs.branch }}
+      branch_slug: ${{ steps.match.outputs.branch_slug }}
+      short_sha: ${{ steps.match.outputs.short_sha }}
+      commit_sha: ${{ steps.match.outputs.commit_sha }}
+      push_image: ${{ steps.ctx.outputs.push_image }}
+    steps:
+      - name: Checkout bcs-devops
+        uses: actions/checkout@v4
+
+      - name: Resolve event context
+        id: ctx
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PAYLOAD_BRANCH: ${{ github.event.client_payload.branch }}
+          PAYLOAD_BEFORE: ${{ github.event.client_payload.before }}
+          PAYLOAD_AFTER: ${{ github.event.client_payload.after }}
+          INPUT_BRANCH: ${{ inputs.branch }}
+          INPUT_DIFF_MODE: ${{ inputs.diff_mode }}
+          INPUT_MODULES: ${{ inputs.modules }}
+          INPUT_PUSH_IMAGE: ${{ inputs.push_image }}
+        run: |
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            BRANCH="$PAYLOAD_BRANCH"
+            BEFORE="$PAYLOAD_BEFORE"
+            AFTER="$PAYLOAD_AFTER"
+            DIFF_MODE="auto"
+            FORCE_MODULES=""
+            PUSH_IMAGE="true"
+          else
+            BRANCH="$INPUT_BRANCH"
+            BEFORE=""
+            AFTER=""
+            DIFF_MODE="${INPUT_DIFF_MODE:-full_branch}"
+            FORCE_MODULES="${INPUT_MODULES:-}"
+            PUSH_IMAGE="${INPUT_PUSH_IMAGE:-true}"
+          fi
+
+          if ! printf '%s' "$BRANCH" | grep -Eq '^(feat|fix)/'; then
+            echo "Branch '$BRANCH' does not match ^(feat|fix)/. Skipping."
+            echo "allowed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          {
+            echo "allowed=true"
+            echo "branch=$BRANCH"
+            echo "before=$BEFORE"
+            echo "after=$AFTER"
+            echo "diff_mode=$DIFF_MODE"
+            echo "force_modules=$FORCE_MODULES"
+            echo "push_image=$PUSH_IMAGE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Clone target repo and compute diff
+        id: diff
+        if: steps.ctx.outputs.allowed == 'true'
+        env:
+          BRANCH: ${{ steps.ctx.outputs.branch }}
+          BEFORE: ${{ steps.ctx.outputs.before }}
+          AFTER: ${{ steps.ctx.outputs.after }}
+          DIFF_MODE: ${{ steps.ctx.outputs.diff_mode }}
+        run: |
+          git init target-repo
+          cd target-repo
+          git remote add origin "https://github.com/${TARGET_REPO}.git"
+          # Fetch explicit refspecs so origin/$BASE_BRANCH and origin/$BRANCH are both unambiguous.
+          git fetch --depth=200 origin \
+            "refs/heads/${BASE_BRANCH}:refs/remotes/origin/${BASE_BRANCH}" \
+            "refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
+          git checkout --detach "refs/remotes/origin/${BRANCH}"
+
+          if [ -n "$AFTER" ] && [ "$AFTER" != "$ZERO_SHA" ]; then
+            if git cat-file -e "${AFTER}^{commit}" 2>/dev/null; then
+              git checkout --detach "$AFTER"
+            else
+              git fetch --depth=50 origin "$AFTER"
+              git checkout --detach "$AFTER"
+            fi
+          fi
+
+          HEAD_SHA=$(git rev-parse HEAD)
+          DIFF_BASE=""
+          : > ../changed_files.txt
+
+          if [ "$DIFF_MODE" = "auto" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "$ZERO_SHA" ]; then
+            if git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              DIFF_BASE="${BEFORE}..${HEAD_SHA}"
+              git diff --name-only "$BEFORE" "$HEAD_SHA" > ../changed_files.txt
+            fi
+          elif [ "$DIFF_MODE" = "head_commit" ]; then
+            DIFF_BASE="HEAD~1..HEAD"
+            git diff --name-only HEAD~1 HEAD > ../changed_files.txt
+          fi
+
+          if [ -z "$DIFF_BASE" ]; then
+            if MERGE_BASE=$(git merge-base "refs/remotes/origin/${BASE_BRANCH}" "$HEAD_SHA" 2>/dev/null); then
+              DIFF_BASE="merge-base(${BASE_BRANCH})=${MERGE_BASE:0:9}..${HEAD_SHA:0:9}"
+              git diff --name-only "$MERGE_BASE" "$HEAD_SHA" > ../changed_files.txt
+            else
+              # Fallback if history is deeper than fetch depth
+              git fetch --unshallow origin \
+                "refs/heads/${BASE_BRANCH}:refs/remotes/origin/${BASE_BRANCH}" \
+                "refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}" || true
+              MERGE_BASE=$(git merge-base "refs/remotes/origin/${BASE_BRANCH}" "$HEAD_SHA")
+              DIFF_BASE="merge-base(${BASE_BRANCH})=${MERGE_BASE:0:9}..${HEAD_SHA:0:9}"
+              git diff --name-only "$MERGE_BASE" "$HEAD_SHA" > ../changed_files.txt
+            fi
+          fi
+
+          {
+            echo "sha=$HEAD_SHA"
+            echo "diff_base=$DIFF_BASE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Match modules
+        id: match
+        if: steps.ctx.outputs.allowed == 'true'
+        env:
+          BRANCH: ${{ steps.ctx.outputs.branch }}
+          SHA: ${{ steps.diff.outputs.sha }}
+          DIFF_BASE: ${{ steps.diff.outputs.diff_base }}
+          FORCE_MODULES: ${{ steps.ctx.outputs.force_modules }}
+        run: |
+          python3 scripts/detect-changes.py \
+            --config config/modules.json \
+            --changed-files changed_files.txt \
+            --branch "$BRANCH" \
+            --sha "$SHA" \
+            --diff-base "$DIFF_BASE" \
+            --force-modules "$FORCE_MODULES"
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: detect
+    if: needs.detect.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.detect.outputs.matrix) }}
+    env:
+      ACR_REGISTRY: ${{ secrets.ACR_REGISTRY }}
+      ACR_NAMESPACE: ${{ secrets.ACR_NAMESPACE }}
+      ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+      ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+      PUSH_IMAGE: ${{ needs.detect.outputs.push_image }}
+      TONGSUO_PATH: ${{ github.workspace }}/.cache/tongsuo-8.3.2
+      IS_STATIC: "true"
+      PACKAGEPATH: "./build/pkg"
+    steps:
+      - name: Validate ACR secrets
+        if: env.PUSH_IMAGE == 'true'
+        run: |
+          missing=""
+          for name in ACR_REGISTRY ACR_NAMESPACE ACR_USERNAME ACR_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              missing="$missing $name"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required GitHub Secrets:$missing"
+            echo "Configure them in bcs-devops -> Settings -> Secrets and variables -> Actions, or re-run manually with push_image=false."
+            exit 1
+          fi
+
+      - name: Checkout bk-bcs at target commit
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.TARGET_REPO }}
+          ref: ${{ needs.detect.outputs.commit_sha }}
+          fetch-depth: 1
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.go_mod }}
+          cache: true
+          cache-dependency-path: ${{ matrix.go_mod }}
+
+      - name: Cache Tongsuo 8.3.2
+        if: matrix.needs_tongsuo == true
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TONGSUO_PATH }}
+          key: tongsuo-8.3.2-${{ runner.os }}-${{ runner.arch }}-static
+
+      - name: Setup Node.js
+        if: matrix.needs_node == true
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: bcs-ui/frontend/package-lock.json
+
+      - name: Build binary via Makefile
+        run: |
+          echo "Building target '${{ matrix.make_target }}' (TONGSUO_PATH=${TONGSUO_PATH})"
+          make PACKAGEPATH="${PACKAGEPATH}" HASTAG="${{ needs.detect.outputs.short_sha }}" "${{ matrix.make_target }}"
+          ls -la "${PACKAGEPATH}/${{ matrix.artifact_dir }}"
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to ACR
+        if: env.PUSH_IMAGE == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.ACR_REGISTRY }}
+          username: ${{ env.ACR_USERNAME }}
+          password: ${{ env.ACR_PASSWORD }}
+
+      - name: Build and push Docker image
+        id: docker_build
+        uses: docker/build-push-action@v6
+        with:
+          context: ./build/pkg/${{ matrix.artifact_dir }}
+          file: ./build/pkg/${{ matrix.artifact_dir }}/Dockerfile
+          push: ${{ env.PUSH_IMAGE == 'true' }}
+          load: false
+          tags: |
+            ${{ env.ACR_REGISTRY || 'local' }}/${{ env.ACR_NAMESPACE || 'bcs' }}/${{ matrix.image_name }}:${{ needs.detect.outputs.branch_slug }}
+            ${{ env.ACR_REGISTRY || 'local' }}/${{ env.ACR_NAMESPACE || 'bcs' }}/${{ matrix.image_name }}:sha-${{ needs.detect.outputs.short_sha }}
+          cache-from: type=gha,scope=${{ matrix.image_name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image_name }}
+
+      - name: Write image summary
+        if: env.PUSH_IMAGE == 'true'
+        run: |
+          BASE="${ACR_REGISTRY}/${ACR_NAMESPACE}/${{ matrix.image_name }}"
+          {
+            echo "### Built Image: \`${{ matrix.name }}\`"
+            echo ""
+            echo "- Branch Tag: \`${BASE}:${{ needs.detect.outputs.branch_slug }}\`"
+            echo "- Commit Tag: \`${BASE}:sha-${{ needs.detect.outputs.short_sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

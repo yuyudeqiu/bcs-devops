@@ -1,0 +1,7 @@
+name = "bcs-devops-webhook-relay"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+DEVOPS_REPO = "yuyudeqiu/bcs-devops"
+BRANCH_REGEX = "^(feat|fix)/"
