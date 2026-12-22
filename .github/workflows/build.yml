@@ -219,8 +219,17 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: ${{ matrix.go_mod }}
-          cache: true
-          cache-dependency-path: ${{ matrix.go_mod }}
+          cache: false
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ matrix.name }}-ubuntu-22.04-${{ runner.arch }}-${{ hashFiles(matrix.go_mod) }}
+          restore-keys: |
+            go-${{ matrix.name }}-ubuntu-22.04-${{ runner.arch }}-
 
       - name: Restore Tongsuo 8.3.2 cache
         id: tongsuo_cache
@@ -237,20 +246,83 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Cache npm packages
+      - name: Cache bcs-ui node_modules
+        id: node_modules_cache
         if: matrix.needs_node == true
         uses: actions/cache@v4
         with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('bcs-ui/frontend/package-lock.json', 'bcs-ui/frontend/package.json') }}
+          path: bcs-ui/frontend/node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bcs-ui/frontend/package-lock.json', 'bcs-ui/frontend/package.json') }}
           restore-keys: |
-            npm-${{ runner.os }}-
+            node-modules-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Build binary via Makefile
+      - name: Build binary (optimized fast path)
+        env:
+          MAKE_TARGET: ${{ matrix.make_target }}
+          NODE_MODULES_HIT: ${{ steps.node_modules_cache.outputs.cache-hit }}
+          SHORT_SHA: ${{ needs.detect.outputs.short_sha }}
+          COMMIT_SHA: ${{ needs.detect.outputs.commit_sha }}
         run: |
-          echo "Building target '${{ matrix.make_target }}' (TONGSUO_PATH=${TONGSUO_PATH})"
-          make PACKAGEPATH="${PACKAGEPATH}" HASTAG="${{ needs.detect.outputs.short_sha }}" "${{ matrix.make_target }}"
-          ls -la "${PACKAGEPATH}/${{ matrix.artifact_dir }}"
+          WORKSPACE="$(pwd)"
+          BUILDTIME="$(date +%Y-%m-%dT%T%z)"
+          VERSION="${SHORT_SHA}-$(date +%y.%m.%d)"
+          # Strip debug symbols (-s -w) to shrink binaries and speed up overseas -> ACR upload.
+          BASE_LDFLAGS="-s -w \
+            -X github.com/Tencent/bk-bcs/bcs-common/common/version.BcsVersion=${VERSION} \
+            -X github.com/Tencent/bk-bcs/bcs-common/common/version.BcsBuildTime=${BUILDTIME} \
+            -X github.com/Tencent/bk-bcs/bcs-common/common/version.BcsGitHash=${COMMIT_SHA} \
+            -X github.com/Tencent/bk-bcs/bcs-common/common/version.BcsTag=${SHORT_SHA} \
+            -X github.com/Tencent/bk-bcs/bcs-common/common/version.BcsEdition=inner_edition"
+
+          case "$MAKE_TARGET" in
+            cluster-manager)
+              echo "Fast build: cluster-manager (skipping make pre / go fmt / vet)"
+              if [ ! -d "$TONGSUO_PATH" ]; then
+                (cd ./scripts && chmod +x tongsuo.sh && ./tongsuo.sh)
+              else
+                echo "tongsuo already exists at $TONGSUO_PATH"
+              fi
+              OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-services/bcs-cluster-manager"
+              mkdir -p "${OUT_DIR}/swagger"
+              cp -R ./install/conf/bcs-services/bcs-cluster-manager/* "${OUT_DIR}/"
+              cp -R ./bcs-services/bcs-cluster-manager/third_party/swagger-ui "${OUT_DIR}/swagger/"
+              cp ./bcs-services/bcs-cluster-manager/api/clustermanager/clustermanager.swagger.json "${OUT_DIR}/swagger/swagger-ui/clustermanager.swagger.json"
+              cd ./bcs-services/bcs-cluster-manager
+              build_cm() {
+                CGO_ENABLED=1 \
+                CGO_CFLAGS="-I${TONGSUO_PATH}/include -Wno-deprecated-declarations" \
+                CGO_LDFLAGS="-L${TONGSUO_PATH}/lib -lssl -lcrypto -ldl -lpthread -static-libgcc -static-libstdc++" \
+                go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-cluster-manager" ./main.go
+              }
+              build_cm || (echo "Retrying after go mod tidy..." && go mod tidy && build_cm)
+              cd "$WORKSPACE"
+              ;;
+            ui)
+              echo "Fast build: ui (skipping make pre / go fmt / vet)"
+              OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-ui"
+              mkdir -p "$OUT_DIR"
+              cp -R ./install/conf/bcs-ui "${WORKSPACE}/${PACKAGEPATH}/"
+              cd ./bcs-ui/frontend
+              if [ "$NODE_MODULES_HIT" = "true" ]; then
+                echo "node_modules cache exact hit — skipping npm install"
+              else
+                npm install --legacy-peer-deps
+              fi
+              npm run build
+              cd ../
+              build_ui() {
+                CGO_ENABLED=0 go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-ui" ./cmd/bcs-ui
+              }
+              build_ui || (echo "Retrying after go mod tidy..." && go mod tidy && build_ui)
+              cd "$WORKSPACE"
+              ;;
+            *)
+              echo "Fallback to Makefile target '${MAKE_TARGET}' (TONGSUO_PATH=${TONGSUO_PATH})"
+              make PACKAGEPATH="${PACKAGEPATH}" HASTAG="${SHORT_SHA}" "${MAKE_TARGET}"
+              ;;
+          esac
+
+          ls -lh "${PACKAGEPATH}/${{ matrix.artifact_dir }}"
           BIN="${PACKAGEPATH}/${{ matrix.artifact_dir }}/${{ matrix.image_name }}"
           if [ -f "$BIN" ] && command -v readelf >/dev/null 2>&1; then
             echo "=== Binary ISA & GLIBC check ==="
@@ -290,7 +362,7 @@ jobs:
             ${{ env.ACR_REGISTRY || 'local' }}/${{ env.ACR_NAMESPACE || 'bcs' }}/${{ matrix.image_name }}:${{ needs.detect.outputs.branch_slug }}
             ${{ env.ACR_REGISTRY || 'local' }}/${{ env.ACR_NAMESPACE || 'bcs' }}/${{ matrix.image_name }}:sha-${{ needs.detect.outputs.short_sha }}
           cache-from: type=gha,scope=${{ matrix.image_name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image_name }}
+          cache-to: type=gha,mode=min,scope=${{ matrix.image_name }},ignore-error=true
 
       - name: Write image summary
         if: env.PUSH_IMAGE == 'true'
