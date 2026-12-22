@@ -40,7 +40,7 @@ env:
 jobs:
   detect:
     name: Detect changed modules
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     outputs:
       has_changes: ${{ steps.match.outputs.has_changes }}
       matrix: ${{ steps.match.outputs.matrix }}
@@ -179,7 +179,7 @@ jobs:
     name: Build ${{ matrix.name }}
     needs: detect
     if: needs.detect.outputs.has_changes == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.detect.outputs.matrix) }}
@@ -228,7 +228,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.TONGSUO_PATH }}
-          key: tongsuo-8.3.2-${{ runner.os }}-${{ runner.arch }}-static
+          # Include OS version so CGO/static archives never mix across Ubuntu major releases.
+          key: tongsuo-8.3.2-ubuntu-22.04-${{ runner.arch }}-static
 
       - name: Setup Node.js
         if: matrix.needs_node == true
@@ -250,6 +251,12 @@ jobs:
           echo "Building target '${{ matrix.make_target }}' (TONGSUO_PATH=${TONGSUO_PATH})"
           make PACKAGEPATH="${PACKAGEPATH}" HASTAG="${{ needs.detect.outputs.short_sha }}" "${{ matrix.make_target }}"
           ls -la "${PACKAGEPATH}/${{ matrix.artifact_dir }}"
+          BIN="${PACKAGEPATH}/${{ matrix.artifact_dir }}/${{ matrix.image_name }}"
+          if [ -f "$BIN" ] && command -v readelf >/dev/null 2>&1; then
+            echo "=== Binary ISA & GLIBC check ==="
+            readelf -n "$BIN" | grep -E "ISA|x86-64" || echo "No x86-64 ISA requirement note (baseline x86-64)"
+            readelf -V "$BIN" | grep -oE "GLIBC_[0-9.]+" | sort -Vu | tail -n 5 || true
+          fi
 
       - name: Save Tongsuo 8.3.2 cache
         if: matrix.needs_tongsuo == true && steps.tongsuo_cache.outputs.cache-hit != 'true'
