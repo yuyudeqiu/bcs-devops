@@ -222,9 +222,10 @@ jobs:
           cache: true
           cache-dependency-path: ${{ matrix.go_mod }}
 
-      - name: Cache Tongsuo 8.3.2
+      - name: Restore Tongsuo 8.3.2 cache
+        id: tongsuo_cache
         if: matrix.needs_tongsuo == true
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.TONGSUO_PATH }}
           key: tongsuo-8.3.2-${{ runner.os }}-${{ runner.arch }}-static
@@ -250,6 +251,13 @@ jobs:
           make PACKAGEPATH="${PACKAGEPATH}" HASTAG="${{ needs.detect.outputs.short_sha }}" "${{ matrix.make_target }}"
           ls -la "${PACKAGEPATH}/${{ matrix.artifact_dir }}"
 
+      - name: Save Tongsuo 8.3.2 cache
+        if: matrix.needs_tongsuo == true && steps.tongsuo_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.TONGSUO_PATH }}
+          key: ${{ steps.tongsuo_cache.outputs.cache-primary-key }}
+
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -269,6 +277,8 @@ jobs:
           file: ./build/pkg/${{ matrix.artifact_dir }}/Dockerfile
           push: ${{ env.PUSH_IMAGE == 'true' }}
           load: false
+          provenance: false
+          sbom: false
           tags: |
             ${{ env.ACR_REGISTRY || 'local' }}/${{ env.ACR_NAMESPACE || 'bcs' }}/${{ matrix.image_name }}:${{ needs.detect.outputs.branch_slug }}
             ${{ env.ACR_REGISTRY || 'local' }}/${{ env.ACR_NAMESPACE || 'bcs' }}/${{ matrix.image_name }}:sha-${{ needs.detect.outputs.short_sha }}
