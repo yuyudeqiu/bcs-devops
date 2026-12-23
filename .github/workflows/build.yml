@@ -274,31 +274,161 @@ jobs:
             -X github.com/Tencent/bk-bcs/bcs-common/common/version.BcsTag=${SHORT_SHA} \
             -X github.com/Tencent/bk-bcs/bcs-common/common/version.BcsEdition=inner_edition"
 
+          run_with_tidy() {
+            "$@" || (echo "Retrying after go mod tidy..." && go mod tidy && "$@")
+          }
+
+          ensure_tongsuo() {
+            if [ ! -d "$TONGSUO_PATH" ]; then
+              (cd "${WORKSPACE}/scripts" && chmod +x tongsuo.sh && ./tongsuo.sh)
+            else
+              echo "tongsuo already exists at $TONGSUO_PATH"
+            fi
+          }
+
+          CGO_TONGSUO_CFLAGS="-I${TONGSUO_PATH}/include -Wno-deprecated-declarations"
+          CGO_TONGSUO_LDFLAGS="-L${TONGSUO_PATH}/lib -lssl -lcrypto -ldl -lpthread -static-libgcc -static-libstdc++"
+
           case "$MAKE_TARGET" in
+            bkcmdb-synchronizer)
+              echo "Fast build: bkcmdb-synchronizer"
+              OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-services/bcs-bkcmdb-synchronizer"
+              mkdir -p "$OUT_DIR"
+              cp -R ./install/conf/bcs-services/bcs-bkcmdb-synchronizer/* "${OUT_DIR}/"
+              cd ./bcs-services/bcs-bkcmdb-synchronizer
+              build_fn() { CGO_ENABLED=1 go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-bkcmdb-synchronizer" ./cmd/synchronizer/*.go; }
+              run_with_tidy build_fn
+              cd "$WORKSPACE"
+              ;;
             cluster-manager)
-              echo "Fast build: cluster-manager (skipping make pre / go fmt / vet)"
-              if [ ! -d "$TONGSUO_PATH" ]; then
-                (cd ./scripts && chmod +x tongsuo.sh && ./tongsuo.sh)
-              else
-                echo "tongsuo already exists at $TONGSUO_PATH"
-              fi
+              echo "Fast build: cluster-manager"
+              ensure_tongsuo
               OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-services/bcs-cluster-manager"
               mkdir -p "${OUT_DIR}/swagger"
               cp -R ./install/conf/bcs-services/bcs-cluster-manager/* "${OUT_DIR}/"
               cp -R ./bcs-services/bcs-cluster-manager/third_party/swagger-ui "${OUT_DIR}/swagger/"
               cp ./bcs-services/bcs-cluster-manager/api/clustermanager/clustermanager.swagger.json "${OUT_DIR}/swagger/swagger-ui/clustermanager.swagger.json"
               cd ./bcs-services/bcs-cluster-manager
-              build_cm() {
-                CGO_ENABLED=1 \
-                CGO_CFLAGS="-I${TONGSUO_PATH}/include -Wno-deprecated-declarations" \
-                CGO_LDFLAGS="-L${TONGSUO_PATH}/lib -lssl -lcrypto -ldl -lpthread -static-libgcc -static-libstdc++" \
-                go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-cluster-manager" ./main.go
+              build_fn() { CGO_ENABLED=1 CGO_CFLAGS="$CGO_TONGSUO_CFLAGS" CGO_LDFLAGS="$CGO_TONGSUO_LDFLAGS" go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-cluster-manager" ./main.go; }
+              run_with_tidy build_fn
+              cd "$WORKSPACE"
+              ;;
+            cluster-resources)
+              echo "Fast build: cluster-resources"
+              OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-services/cluster-resources"
+              mkdir -p "${OUT_DIR}/etc" "${OUT_DIR}/example"
+              cp -R ./install/conf/bcs-services/cluster-resources/* "${OUT_DIR}/"
+              cp -R ./bcs-services/cluster-resources/etc/ "${OUT_DIR}/etc/"
+              cp -R ./bcs-services/cluster-resources/pkg/resource/example/config/ "${OUT_DIR}/example/config/"
+              cp -R ./bcs-services/cluster-resources/pkg/resource/example/manifest/ "${OUT_DIR}/example/manifest/"
+              cp -R ./bcs-services/cluster-resources/pkg/resource/example/reference/ "${OUT_DIR}/example/reference/"
+              cp -R ./bcs-services/cluster-resources/pkg/resource/form/tmpl/ "${OUT_DIR}/tmpl/"
+              cp ./bcs-services/cluster-resources/pkg/i18n/locale/lc_msgs.yaml "${OUT_DIR}/lc_msgs.yaml"
+              CR_LDFLAGS="${BASE_LDFLAGS} \
+                -X github.com/Tencent/bk-bcs/bcs-services/cluster-resources/pkg/version.Version=${VERSION} \
+                -X github.com/Tencent/bk-bcs/bcs-services/cluster-resources/pkg/version.GitCommit=${COMMIT_SHA} \
+                -X github.com/Tencent/bk-bcs/bcs-services/cluster-resources/pkg/version.BuildTime=${BUILDTIME}"
+              cd ./bcs-services/cluster-resources
+              build_fn() { CGO_ENABLED=0 go build -trimpath -ldflags "${CR_LDFLAGS}" -o "${OUT_DIR}/bcs-cluster-resources" *.go; }
+              run_with_tidy build_fn
+              cd "$WORKSPACE"
+              ;;
+            helm-manager)
+              echo "Fast build: helm-manager"
+              ensure_tongsuo
+              OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-services/bcs-helm-manager"
+              mkdir -p "${OUT_DIR}/swagger"
+              cp -R ./bcs-services/bcs-helm-manager/images/bcs-helm-manager/* "${OUT_DIR}/"
+              cp -R ./bcs-services/bcs-helm-manager/third_party/swagger-ui "${OUT_DIR}/swagger/"
+              cp ./bcs-services/bcs-helm-manager/proto/bcs-helm-manager/bcs-helm-manager.swagger.json "${OUT_DIR}/swagger/swagger-ui/bcs-helm-manager.swagger.json"
+              cp ./bcs-services/bcs-helm-manager/internal/i18n/locale/lc_msgs.yaml "${OUT_DIR}/lc_msgs.yaml"
+              cd ./bcs-services/bcs-helm-manager
+              build_fn() {
+                CGO_ENABLED=1 CGO_CFLAGS="$CGO_TONGSUO_CFLAGS" CGO_LDFLAGS="$CGO_TONGSUO_LDFLAGS" go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-helm-manager" ./main.go
+                CGO_ENABLED=1 CGO_CFLAGS="$CGO_TONGSUO_CFLAGS" CGO_LDFLAGS="$CGO_TONGSUO_LDFLAGS" go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-helm-manager-migrator" ./cmd/bcs-helm-manager-migrator/main.go
               }
-              build_cm || (echo "Retrying after go mod tidy..." && go mod tidy && build_cm)
+              run_with_tidy build_fn
+              cd "$WORKSPACE"
+              ;;
+            k8s-watch)
+              echo "Fast build: k8s-watch"
+              OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-services/bcs-k8s-watch"
+              mkdir -p "$OUT_DIR"
+              cp -R ./install/conf/bcs-services/bcs-k8s-watch/* "${OUT_DIR}/"
+              cd ./bcs-services/bcs-k8s-watch
+              build_fn() { go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-k8s-watch" ./main.go; }
+              run_with_tidy build_fn
+              cd "$WORKSPACE"
+              ;;
+            kube-agent)
+              echo "Fast build: kube-agent"
+              OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-services/bcs-kube-agent"
+              mkdir -p "$OUT_DIR"
+              cp -R ./install/conf/bcs-services/bcs-kube-agent/* "${OUT_DIR}/"
+              cd ./bcs-services/bcs-kube-agent
+              build_fn() { go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-kube-agent" ./main.go; }
+              run_with_tidy build_fn
+              cd "$WORKSPACE"
+              ;;
+            monitor)
+              echo "Fast build: monitor"
+              OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-services/bcs-monitor"
+              mkdir -p "$OUT_DIR"
+              cp -R ./install/conf/bcs-services/bcs-monitor/* "${OUT_DIR}/"
+              cd ./bcs-services/bcs-monitor
+              build_fn() { CGO_ENABLED=0 go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-monitor" ./cmd/bcs-monitor; }
+              run_with_tidy build_fn
+              cd "$WORKSPACE"
+              ;;
+            project-manager)
+              echo "Fast build: project-manager"
+              OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-services/bcs-project-manager"
+              mkdir -p "${OUT_DIR}/swagger"
+              cp -R ./install/conf/bcs-services/bcs-project-manager/* "${OUT_DIR}/"
+              cp -R ./bcs-services/bcs-project-manager/third_party/swagger-ui "${OUT_DIR}/swagger/swagger-ui"
+              cp ./bcs-services/bcs-project-manager/proto/bcsproject/bcsproject.swagger.json "${OUT_DIR}/swagger/bcsproject.swagger.json"
+              cd ./bcs-services/bcs-project-manager
+              build_fn() {
+                go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-project-manager" ./main.go
+                go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-project-migration" ./script/migrations/project/migrate.go
+                go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-variable-migration" ./script/migrations/variable/migrate.go
+              }
+              run_with_tidy build_fn
+              cd "$WORKSPACE"
+              ;;
+            storage)
+              echo "Fast build: storage"
+              OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-services/bcs-storage"
+              mkdir -p "$OUT_DIR"
+              cp -R ./install/conf/bcs-services/bcs-storage/* "${OUT_DIR}/"
+              cd ./bcs-services/bcs-storage
+              build_fn() { go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-storage" ./storage.go; }
+              run_with_tidy build_fn
+              cd "$WORKSPACE"
+              ;;
+            user-manager)
+              echo "Fast build: user-manager"
+              ensure_tongsuo
+              OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-services/bcs-user-manager"
+              mkdir -p "$OUT_DIR"
+              cp -R ./install/conf/bcs-services/bcs-user-manager/* "${OUT_DIR}/"
+              cd ./bcs-services/bcs-user-manager
+              build_fn() { CGO_ENABLED=1 CGO_CFLAGS="$CGO_TONGSUO_CFLAGS" CGO_LDFLAGS="$CGO_TONGSUO_LDFLAGS" go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-user-manager" ./main.go; }
+              run_with_tidy build_fn
+              cd "$WORKSPACE"
+              ;;
+            webconsole)
+              echo "Fast build: webconsole"
+              OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-services/bcs-webconsole"
+              mkdir -p "$OUT_DIR"
+              cp -R ./install/conf/bcs-services/bcs-webconsole/* "${OUT_DIR}/"
+              cd ./bcs-services/bcs-webconsole
+              build_fn() { CGO_ENABLED=0 go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-webconsole" ./main.go; }
+              run_with_tidy build_fn
               cd "$WORKSPACE"
               ;;
             ui)
-              echo "Fast build: ui (skipping make pre / go fmt / vet)"
+              echo "Fast build: ui"
               OUT_DIR="${WORKSPACE}/${PACKAGEPATH}/bcs-ui"
               mkdir -p "$OUT_DIR"
               cp -R ./install/conf/bcs-ui "${WORKSPACE}/${PACKAGEPATH}/"
@@ -310,10 +440,8 @@ jobs:
               fi
               npm run build
               cd ../
-              build_ui() {
-                CGO_ENABLED=0 go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-ui" ./cmd/bcs-ui
-              }
-              build_ui || (echo "Retrying after go mod tidy..." && go mod tidy && build_ui)
+              build_fn() { CGO_ENABLED=0 go build -trimpath -ldflags "${BASE_LDFLAGS}" -o "${OUT_DIR}/bcs-ui" ./cmd/bcs-ui; }
+              run_with_tidy build_fn
               cd "$WORKSPACE"
               ;;
             *)

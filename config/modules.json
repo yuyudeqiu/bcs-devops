@@ -9,6 +9,19 @@
   ],
   "modules": [
     {
+      "name": "bcs-bkcmdb-synchronizer",
+      "image_name": "bcs-bkcmdb-synchronizer",
+      "make_target": "bkcmdb-synchronizer",
+      "artifact_dir": "bcs-services/bcs-bkcmdb-synchronizer",
+      "go_mod": "bcs-services/bcs-bkcmdb-synchronizer/go.mod",
+      "needs_tongsuo": false,
+      "needs_node": false,
+      "paths": [
+        "bcs-services/bcs-bkcmdb-synchronizer/**",
+        "install/conf/bcs-services/bcs-bkcmdb-synchronizer/**"
+      ]
+    },
+    {
       "name": "bcs-cluster-manager",
       "image_name": "bcs-cluster-manager",
       "make_target": "cluster-manager",
@@ -19,8 +32,123 @@
       "paths": [
         "bcs-services/bcs-cluster-manager/**",
         "install/conf/bcs-services/bcs-cluster-manager/**",
-        "bcs-services/pkg/**",
-        "bcs-common/**"
+        "bcs-services/pkg/**"
+      ]
+    },
+    {
+      "name": "bcs-cluster-resources",
+      "image_name": "bcs-cluster-resources",
+      "make_target": "cluster-resources",
+      "artifact_dir": "bcs-services/cluster-resources",
+      "go_mod": "bcs-services/cluster-resources/go.mod",
+      "needs_tongsuo": false,
+      "needs_node": false,
+      "paths": [
+        "bcs-services/cluster-resources/**",
+        "install/conf/bcs-services/cluster-resources/**"
+      ]
+    },
+    {
+      "name": "bcs-helm-manager",
+      "image_name": "bcs-helm-manager",
+      "make_target": "helm-manager",
+      "artifact_dir": "bcs-services/bcs-helm-manager",
+      "go_mod": "bcs-services/bcs-helm-manager/go.mod",
+      "needs_tongsuo": true,
+      "needs_node": false,
+      "paths": [
+        "bcs-services/bcs-helm-manager/**"
+      ]
+    },
+    {
+      "name": "bcs-k8s-watch",
+      "image_name": "bcs-k8s-watch",
+      "make_target": "k8s-watch",
+      "artifact_dir": "bcs-services/bcs-k8s-watch",
+      "go_mod": "bcs-services/bcs-k8s-watch/go.mod",
+      "needs_tongsuo": false,
+      "needs_node": false,
+      "paths": [
+        "bcs-services/bcs-k8s-watch/**",
+        "install/conf/bcs-services/bcs-k8s-watch/**"
+      ]
+    },
+    {
+      "name": "bcs-kube-agent",
+      "image_name": "bcs-kube-agent",
+      "make_target": "kube-agent",
+      "artifact_dir": "bcs-services/bcs-kube-agent",
+      "go_mod": "bcs-services/bcs-kube-agent/go.mod",
+      "needs_tongsuo": false,
+      "needs_node": false,
+      "paths": [
+        "bcs-services/bcs-kube-agent/**",
+        "install/conf/bcs-services/bcs-kube-agent/**"
+      ]
+    },
+    {
+      "name": "bcs-monitor",
+      "image_name": "bcs-monitor",
+      "make_target": "monitor",
+      "artifact_dir": "bcs-services/bcs-monitor",
+      "go_mod": "bcs-services/bcs-monitor/go.mod",
+      "needs_tongsuo": false,
+      "needs_node": false,
+      "paths": [
+        "bcs-services/bcs-monitor/**",
+        "install/conf/bcs-services/bcs-monitor/**"
+      ]
+    },
+    {
+      "name": "bcs-project-manager",
+      "image_name": "bcs-project-manager",
+      "make_target": "project-manager",
+      "artifact_dir": "bcs-services/bcs-project-manager",
+      "go_mod": "bcs-services/bcs-project-manager/go.mod",
+      "needs_tongsuo": false,
+      "needs_node": false,
+      "paths": [
+        "bcs-services/bcs-project-manager/**",
+        "install/conf/bcs-services/bcs-project-manager/**"
+      ]
+    },
+    {
+      "name": "bcs-storage",
+      "image_name": "bcs-storage",
+      "make_target": "storage",
+      "artifact_dir": "bcs-services/bcs-storage",
+      "go_mod": "bcs-services/bcs-storage/go.mod",
+      "needs_tongsuo": false,
+      "needs_node": false,
+      "paths": [
+        "bcs-services/bcs-storage/**",
+        "install/conf/bcs-services/bcs-storage/**"
+      ]
+    },
+    {
+      "name": "bcs-user-manager",
+      "image_name": "bcs-user-manager",
+      "make_target": "user-manager",
+      "artifact_dir": "bcs-services/bcs-user-manager",
+      "go_mod": "bcs-services/bcs-user-manager/go.mod",
+      "needs_tongsuo": true,
+      "needs_node": false,
+      "paths": [
+        "bcs-services/bcs-user-manager/**",
+        "install/conf/bcs-services/bcs-user-manager/**"
+      ]
+    },
+    {
+      "name": "bcs-webconsole",
+      "image_name": "bcs-webconsole",
+      "make_target": "webconsole",
+      "artifact_dir": "bcs-services/bcs-webconsole",
+      "go_mod": "bcs-services/bcs-webconsole/go.mod",
+      "needs_tongsuo": false,
+      "needs_node": false,
+      "paths": [
+        "bcs-services/bcs-webconsole/**",
+        "install/conf/bcs-services/bcs-webconsole/**"
       ]
     },
     {
@@ -33,8 +161,7 @@
       "needs_node": true,
       "paths": [
         "bcs-ui/**",
-        "install/conf/bcs-ui/**",
-        "bcs-common/**"
+        "install/conf/bcs-ui/**"
       ]
     }
   ]

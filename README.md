@@ -65,6 +65,25 @@ npx wrangler deploy
 - **Which events**：仅勾选 **Just the push event**
 - 保持 **Active** 勾选 → 保存
 
+## 已纳管模块（共 12 个）
+
+| 模块 | 是否依赖 Tongsuo | 自动触发路径 |
+|---|---|---|
+| `bcs-bkcmdb-synchronizer` | 否（`CGO_ENABLED=1`） | `bcs-services/bcs-bkcmdb-synchronizer/**` |
+| `bcs-cluster-manager` | **是** | `bcs-services/bcs-cluster-manager/**`、`bcs-services/pkg/**` |
+| `bcs-cluster-resources` | 否（`CGO_ENABLED=0`） | `bcs-services/cluster-resources/**` |
+| `bcs-helm-manager` | **是** | `bcs-services/bcs-helm-manager/**` |
+| `bcs-k8s-watch` | 否 | `bcs-services/bcs-k8s-watch/**` |
+| `bcs-kube-agent` | 否 | `bcs-services/bcs-kube-agent/**` |
+| `bcs-monitor` | 否（`CGO_ENABLED=0`） | `bcs-services/bcs-monitor/**` |
+| `bcs-project-manager` | 否 | `bcs-services/bcs-project-manager/**` |
+| `bcs-storage` | 否 | `bcs-services/bcs-storage/**` |
+| `bcs-user-manager` | **是** | `bcs-services/bcs-user-manager/**` |
+| `bcs-webconsole` | 否（`CGO_ENABLED=0`） | `bcs-services/bcs-webconsole/**` |
+| `bcs-ui` | 否（Node + `CGO_ENABLED=0`） | `bcs-ui/**` |
+
+> 各模块同时监听自身在 `install/conf/` 下的配置目录。为避免改动 `bcs-common/**` 一次性触发全部 12 个服务重编，**未**将 `bcs-common/**` 加入自动触发；改动 `bcs-common/` 时请通过 Actions 手动触发并填写 `modules`（如 `bcs-cluster-manager,bcs-user-manager`）。
+
 ## Diff 与镜像 Tag 规则
 
 - **Webhook 推送触发**：
