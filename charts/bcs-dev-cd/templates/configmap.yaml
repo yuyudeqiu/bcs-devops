@@ -1,0 +1,24 @@
+{{- $fullname := include "bcs-dev-cd.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-state
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "bcs-dev-cd.labels" . | nindent 4 }}
+data:
+  enabled: {{ .Values.enabled | quote }}
+  expectedChart: {{ .Values.baseRelease.expectedChart | default "" | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "bcs-dev-cd.labels" . | nindent 4 }}
+data:
+  targets.json: |
+{{ .Values.targets | toPrettyJson | indent 4 }}
+  sync.py: |
+{{ .Files.Get "files/sync.py" | indent 4 }}

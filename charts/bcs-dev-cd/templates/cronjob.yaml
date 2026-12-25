@@ -1,0 +1,78 @@
+{{- $fullname := include "bcs-dev-cd.fullname" . -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "bcs-dev-cd.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: {{ .Values.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: {{ .Values.activeDeadlineSeconds }}
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            {{- include "bcs-dev-cd.labels" . | nindent 12 }}
+        spec:
+          serviceAccountName: {{ $fullname }}
+          restartPolicy: Never
+          {{- with .Values.runnerImagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: sync
+              image: {{ .Values.runnerImage | quote }}
+              imagePullPolicy: {{ .Values.runnerImagePullPolicy | quote }}
+              command: ["python3", "-u", "/app/sync.py"]
+              env:
+                - name: MANIFEST_IMAGE
+                  value: {{ .Values.manifestImage | quote }}
+                - name: TARGET_NAMESPACE
+                  value: {{ include "bcs-dev-cd.targetNamespace" . | quote }}
+                - name: STATE_NAMESPACE
+                  value: {{ .Release.Namespace | quote }}
+                - name: STATE_CONFIGMAP
+                  value: {{ printf "%s-state" $fullname | quote }}
+                - name: BASE_RELEASE_NAME
+                  value: {{ .Values.baseRelease.name | default "" | quote }}
+                - name: TARGETS_FILE
+                  value: "/app/targets.json"
+                - name: DRY_RUN
+                  value: {{ .Values.dryRun | quote }}
+                - name: HTTP_TIMEOUT_SECONDS
+                  value: {{ .Values.httpTimeoutSeconds | default 15 | quote }}
+                - name: REGISTRY_VERIFY_TLS
+                  value: {{ .Values.registryVerifyTLS | quote }}
+                {{- if .Values.registryAuthSecret }}
+                - name: DOCKER_CONFIG_JSON
+                  value: "/auth/.dockerconfigjson"
+                {{- end }}
+              volumeMounts:
+                - name: app
+                  mountPath: /app
+                  readOnly: true
+                {{- if .Values.registryAuthSecret }}
+                - name: registry-auth
+                  mountPath: /auth
+                  readOnly: true
+                {{- end }}
+              {{- with .Values.resources }}
+              resources:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+          volumes:
+            - name: app
+              configMap:
+                name: {{ $fullname }}-config
+            {{- if .Values.registryAuthSecret }}
+            - name: registry-auth
+              secret:
+                secretName: {{ .Values.registryAuthSecret | quote }}
+            {{- end }}

@@ -1,0 +1,101 @@
+{{- $fullname := include "bcs-dev-cd.fullname" . -}}
+{{- $targetNs := include "bcs-dev-cd.targetNamespace" . -}}
+{{- $deployNames := list -}}
+{{- $stsNames := list -}}
+{{- range $_, $items := .Values.targets -}}
+  {{- range $t := $items -}}
+    {{- if eq (lower $t.kind) "deployment" -}}
+      {{- if not (has $t.name $deployNames) -}}
+        {{- $deployNames = append $deployNames $t.name -}}
+      {{- end -}}
+    {{- else if eq (lower $t.kind) "statefulset" -}}
+      {{- if not (has $t.name $stsNames) -}}
+        {{- $stsNames = append $stsNames $t.name -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "bcs-dev-cd.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-state
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "bcs-dev-cd.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ printf "%s-state" $fullname | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-state
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "bcs-dev-cd.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-state
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-targets
+  namespace: {{ $targetNs }}
+  labels:
+    {{- include "bcs-dev-cd.labels" . | nindent 4 }}
+rules:
+  {{- if $deployNames }}
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames:
+      {{- range (sortAlpha $deployNames) }}
+      - {{ . | quote }}
+      {{- end }}
+    verbs: ["get", "patch"]
+  {{- end }}
+  {{- if $stsNames }}
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    resourceNames:
+      {{- range (sortAlpha $stsNames) }}
+      - {{ . | quote }}
+      {{- end }}
+    verbs: ["get", "patch"]
+  {{- end }}
+  {{- if .Values.baseRelease.name }}
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["list", "get"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-targets
+  namespace: {{ $targetNs }}
+  labels:
+    {{- include "bcs-dev-cd.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-targets
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fullname }}
+    namespace: {{ .Release.Namespace }}

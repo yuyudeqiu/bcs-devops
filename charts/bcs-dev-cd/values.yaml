@@ -1,0 +1,113 @@
+# Pull address of the tiny OCI/Docker scratch image containing /manifest.json.
+# Usually pushed to the same domestic registry (e.g. Aliyun ACR) as app images
+# so the internal cluster never needs to reach GitHub.
+manifestImage: "crpi-alpxesqcdwrmbpli.cn-guangzhou.personal.cr.aliyuncs.com/canway_carlchen2/bcs-deploy-manifest:dev86"
+
+# CronJob check frequency (UTC or cluster timezone depending on kube-controller-manager).
+schedule: "*/2 * * * *"
+
+# Namespace where BCS workloads and the base Helm release live.
+targetNamespace: "bcs-system"
+
+# Master switch stored in the state ConfigMap. Set to false to pause syncing
+# while debugging manually or performing base Helm rollbacks/reinstalls.
+enabled: true
+
+# Base Helm release safety lock.
+# If the installed chart name-version differs from expectedChart, sync skips
+# all updates so a rollback or reinstall of an older BCS version is never overwritten.
+# Leave expectedChart empty to disable the base release check.
+baseRelease:
+  name: "bcs-services-stack"
+  expectedChart: "bcs-services-stack-1.31.0-alpha.162-cw"
+
+# Set to true to log planned image changes without patching workloads.
+dryRun: false
+
+# HTTP timeout (seconds) for registry and Kubernetes API requests.
+httpTimeoutSeconds: 15
+
+# Any reachable Python 3 image (sync.py uses only the Python standard library;
+# no kubectl, helm, docker, oras, or pip packages are required).
+runnerImage: "python:3.11-alpine"
+runnerImagePullPolicy: "IfNotPresent"
+runnerImagePullSecrets: []
+#  - name: acr-pull-secret
+
+# Optional: kubernetes.io/dockerconfigjson secret used by sync.py when
+# manifestImage is in a private registry. Leave empty for public repos.
+registryAuthSecret: ""
+
+# Set to false only if your registry uses a self-signed TLS certificate.
+registryVerifyTLS: true
+
+# Optional: CronJob resource limits & history retention.
+resources:
+  requests:
+    cpu: 20m
+    memory: 32Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+successfulJobsHistoryLimit: 2
+failedJobsHistoryLimit: 3
+activeDeadlineSeconds: 90
+
+# Mapping from bcs-devops module name -> actual Kubernetes workloads in targetNamespace.
+# Pre-configured to match the dev86 bcs-system layout.
+targets:
+  bcs-bkcmdb-synchronizer:
+    - kind: StatefulSet
+      name: bcs-bkcmdb-synchronizer
+      container: bcs-bkcmdb-synchronizer-server
+  bcs-cluster-manager:
+    - kind: Deployment
+      name: bcs-cluster-manager
+      container: bcs-cluster-manager
+  bcs-cluster-resources:
+    - kind: Deployment
+      name: bcs-cluster-resources
+      container: main
+  bcs-helm-manager:
+    - kind: Deployment
+      name: bcs-helm-manager
+      container: bcs-helm-manager
+  bcs-k8s-watch:
+    - kind: Deployment
+      name: bcs-k8s-watch
+      container: bcs-k8s-watch
+  bcs-kube-agent:
+    - kind: Deployment
+      name: bcs-kube-agent
+      container: bcs-kube-agent
+  bcs-monitor:
+    - kind: Deployment
+      name: bcs-monitor-api
+      container: bcs-monitor
+    - kind: Deployment
+      name: bcs-monitor-query
+      container: bcs-monitor
+    - kind: Deployment
+      name: bcs-monitor-storegw
+      container: bcs-monitor
+  bcs-project-manager:
+    - kind: Deployment
+      name: bcs-project-manager
+      container: bcs-project-manager
+  bcs-storage:
+    - kind: Deployment
+      name: bcs-storage
+      container: bcs-storage
+  bcs-user-manager:
+    - kind: Deployment
+      name: bcs-user-manager
+      container: bcs-user-manager
+  bcs-webconsole:
+    - kind: Deployment
+      name: bcs-webconsole
+      container: bcs-webconsole
+  bcs-ui:
+    - kind: Deployment
+      name: bcs-services-stack-bcs-ui
+      container: bcs-ui

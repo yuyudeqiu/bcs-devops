@@ -27,10 +27,16 @@ on:
         required: false
         default: true
         type: boolean
+      update_manifest:
+        description: "Publish deploy manifest to ACR (defaults to all feat/* and fix/* branches)"
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   group: bcs-build-${{ github.event.client_payload.branch || inputs.branch }}
-  cancel-in-progress: true
+  # Queue pushes on the same branch so before..after diffs never drop modules.
+  cancel-in-progress: false
 
 env:
   TARGET_REPO: ${{ vars.TARGET_REPO || 'yuyudeqiu/bk-bcs' }}
@@ -49,6 +55,7 @@ jobs:
       short_sha: ${{ steps.match.outputs.short_sha }}
       commit_sha: ${{ steps.match.outputs.commit_sha }}
       push_image: ${{ steps.ctx.outputs.push_image }}
+      update_manifest: ${{ steps.ctx.outputs.update_manifest }}
     steps:
       - name: Checkout bcs-devops
         uses: actions/checkout@v4
@@ -64,6 +71,7 @@ jobs:
           INPUT_DIFF_MODE: ${{ inputs.diff_mode }}
           INPUT_MODULES: ${{ inputs.modules }}
           INPUT_PUSH_IMAGE: ${{ inputs.push_image }}
+          INPUT_UPDATE_MANIFEST: ${{ inputs.update_manifest }}
         run: |
           if [ "$EVENT_NAME" = "repository_dispatch" ]; then
             BRANCH="$PAYLOAD_BRANCH"
@@ -72,6 +80,7 @@ jobs:
             DIFF_MODE="auto"
             FORCE_MODULES=""
             PUSH_IMAGE="true"
+            UPDATE_MANIFEST="true"
           else
             BRANCH="$INPUT_BRANCH"
             BEFORE=""
@@ -79,6 +88,7 @@ jobs:
             DIFF_MODE="${INPUT_DIFF_MODE:-full_branch}"
             FORCE_MODULES="${INPUT_MODULES:-}"
             PUSH_IMAGE="${INPUT_PUSH_IMAGE:-true}"
+            UPDATE_MANIFEST="${INPUT_UPDATE_MANIFEST:-true}"
           fi
 
           if ! printf '%s' "$BRANCH" | grep -Eq '^(feat|fix)/'; then
@@ -95,6 +105,7 @@ jobs:
             echo "diff_mode=$DIFF_MODE"
             echo "force_modules=$FORCE_MODULES"
             echo "push_image=$PUSH_IMAGE"
+            echo "update_manifest=$UPDATE_MANIFEST"
           } >> "$GITHUB_OUTPUT"
 
       - name: Clone target repo and compute diff
@@ -501,4 +512,130 @@ jobs:
             echo ""
             echo "- Branch Tag: \`${BASE}:${{ needs.detect.outputs.branch_slug }}\`"
             echo "- Commit Tag: \`${BASE}:sha-${{ needs.detect.outputs.short_sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  update-manifest:
+    name: Publish CD manifest
+    needs: [detect, build]
+    if: >-
+      needs.detect.outputs.has_changes == 'true' &&
+      needs.detect.outputs.push_image == 'true' &&
+      needs.detect.outputs.update_manifest == 'true'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    concurrency:
+      group: bcs-manifest-${{ vars.CD_MANIFEST_TAG || 'dev86' }}
+      cancel-in-progress: false
+    env:
+      ACR_REGISTRY: ${{ secrets.ACR_REGISTRY }}
+      ACR_NAMESPACE: ${{ secrets.ACR_NAMESPACE }}
+      ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+      ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+      CD_DEPLOY_BRANCH: ${{ vars.CD_DEPLOY_BRANCH || '*' }}
+      CD_MANIFEST_NAME: ${{ vars.CD_MANIFEST_NAME || 'bcs-deploy-manifest' }}
+      CD_MANIFEST_TAG: ${{ vars.CD_MANIFEST_TAG || 'dev86' }}
+      CD_EXPECTED_CHART: ${{ vars.CD_EXPECTED_CHART }}
+    steps:
+      - name: Check CD branch gate
+        id: gate
+        env:
+          BRANCH: ${{ needs.detect.outputs.branch }}
+        run: |
+          if [ "$CD_DEPLOY_BRANCH" != "*" ] && [ "$BRANCH" != "$CD_DEPLOY_BRANCH" ]; then
+            echo "Branch '$BRANCH' does not match CD_DEPLOY_BRANCH='$CD_DEPLOY_BRANCH'; skipping manifest publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout bcs-devops
+        if: steps.gate.outputs.publish == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Update deploy manifest JSON
+        if: steps.gate.outputs.publish == 'true'
+        env:
+          BRANCH: ${{ needs.detect.outputs.branch }}
+          SHORT_SHA: ${{ needs.detect.outputs.short_sha }}
+          MATRIX_JSON: ${{ needs.detect.outputs.matrix }}
+        run: |
+          MANIFEST_FILE="deploy/${CD_MANIFEST_TAG}.json"
+          python3 scripts/update-manifest.py \
+            --manifest "$MANIFEST_FILE" \
+            --matrix-json "$MATRIX_JSON" \
+            --branch "$BRANCH" \
+            --short-sha "$SHORT_SHA" \
+            --registry "$ACR_REGISTRY" \
+            --namespace "$ACR_NAMESPACE" \
+            --expected-chart "$CD_EXPECTED_CHART"
+
+          mkdir -p /tmp/manifest-ctx
+          cp "$MANIFEST_FILE" /tmp/manifest-ctx/manifest.json
+          cat <<'EOF' > /tmp/manifest-ctx/Dockerfile
+          FROM scratch
+          COPY manifest.json /manifest.json
+          EOF
+
+      - name: Setup Docker Buildx
+        if: steps.gate.outputs.publish == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to ACR
+        if: steps.gate.outputs.publish == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.ACR_REGISTRY }}
+          username: ${{ env.ACR_USERNAME }}
+          password: ${{ env.ACR_PASSWORD }}
+
+      - name: Build and push manifest scratch image
+        if: steps.gate.outputs.publish == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: /tmp/manifest-ctx
+          file: /tmp/manifest-ctx/Dockerfile
+          push: true
+          load: false
+          provenance: false
+          sbom: false
+          tags: ${{ env.ACR_REGISTRY }}/${{ env.ACR_NAMESPACE }}/${{ env.CD_MANIFEST_NAME }}:${{ env.CD_MANIFEST_TAG }}
+
+      - name: Commit updated manifest to bcs-devops
+        if: steps.gate.outputs.publish == 'true'
+        env:
+          BRANCH: ${{ needs.detect.outputs.branch }}
+          SHORT_SHA: ${{ needs.detect.outputs.short_sha }}
+        run: |
+          MANIFEST_FILE="deploy/${CD_MANIFEST_TAG}.json"
+          if git diff --quiet -- "$MANIFEST_FILE"; then
+            echo "No changes to $MANIFEST_FILE"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$MANIFEST_FILE"
+          git commit -m "chore(cd): update ${CD_MANIFEST_TAG} manifest to ${BRANCH}@${SHORT_SHA}"
+
+          for i in 1 2 3; do
+            if git push origin "HEAD:${{ github.ref_name }}"; then
+              exit 0
+            fi
+            echo "git push failed (attempt $i), rebasing and retrying..."
+            git pull --rebase origin "${{ github.ref_name }}" || true
+            sleep 2
+          done
+          echo "::warning::Manifest image was pushed to ACR successfully, but committing $MANIFEST_FILE back to git failed."
+
+      - name: Write CD manifest summary
+        if: steps.gate.outputs.publish == 'true'
+        run: |
+          {
+            echo "### Published CD Manifest"
+            echo ""
+            echo "- Image: \`${ACR_REGISTRY}/${ACR_NAMESPACE}/${CD_MANIFEST_NAME}:${CD_MANIFEST_TAG}\`"
+            echo "- Branch: \`${{ needs.detect.outputs.branch }}\`"
+            echo "- Commit Tag: \`sha-${{ needs.detect.outputs.short_sha }}\`"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: bcs-dev-cd
+description: Lightweight pull-based image syncer for dev/test BCS environments on Helm-managed clusters
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
