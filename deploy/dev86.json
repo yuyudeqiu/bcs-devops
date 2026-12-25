@@ -1,10 +1,10 @@
 {
   "expected_chart": "bcs-services-stack-1.31.0-alpha.162-cw",
   "branch": "feat/zenlayer-cluster-create",
-  "commit": "e57f55057",
-  "updated_at": "2026-12-25T02:59:12Z",
+  "commit": "9eb28f7aa",
+  "updated_at": "2026-12-25T03:21:18Z",
   "images": {
-    "bcs-cluster-manager": "crpi-alpxesqcdwrmbpli.cn-guangzhou.personal.cr.aliyuncs.com/canway_carlchen2/bcs-cluster-manager:sha-e57f55057",
+    "bcs-cluster-manager": "crpi-alpxesqcdwrmbpli.cn-guangzhou.personal.cr.aliyuncs.com/canway_carlchen2/bcs-cluster-manager:sha-9eb28f7aa",
     "bcs-ui": "crpi-alpxesqcdwrmbpli.cn-guangzhou.personal.cr.aliyuncs.com/canway_carlchen2/bcs-ui:sha-e57f55057"
   }
 }
