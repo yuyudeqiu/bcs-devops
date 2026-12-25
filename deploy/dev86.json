@@ -1,10 +1,10 @@
 {
   "expected_chart": "bcs-services-stack-1.31.0-alpha.162-cw",
   "branch": "feat/zenlayer-nodegroup",
-  "commit": "926cf02c5",
-  "updated_at": "2026-12-25T09:08:58Z",
+  "commit": "4d00f363c",
+  "updated_at": "2026-12-25T09:52:47Z",
   "images": {
-    "bcs-cluster-manager": "crpi-alpxesqcdwrmbpli.cn-guangzhou.personal.cr.aliyuncs.com/canway_carlchen2/bcs-cluster-manager:sha-ada43644e",
-    "bcs-ui": "crpi-alpxesqcdwrmbpli.cn-guangzhou.personal.cr.aliyuncs.com/canway_carlchen2/bcs-ui:sha-926cf02c5"
+    "bcs-cluster-manager": "crpi-alpxesqcdwrmbpli.cn-guangzhou.personal.cr.aliyuncs.com/canway_carlchen2/bcs-cluster-manager:sha-4d00f363c",
+    "bcs-ui": "crpi-alpxesqcdwrmbpli.cn-guangzhou.personal.cr.aliyuncs.com/canway_carlchen2/bcs-ui:sha-4d00f363c"
   }
 }
